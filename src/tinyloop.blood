@@ -1,0 +1,34 @@
+namespace alley_studio
+
+// Fixed trained architecture only. Scores are integer units on a frozen rubric.
+pub fn ordered_count(second: bool, third: bool, fourth: bool) -> u64 {
+    if (!second && third) || (!third && fourth) { return 0 }
+    if fourth { return 4 }
+    if third { return 3 }
+    if second { return 2 }
+    1
+}
+
+pub fn worthwhile(before_score: u64, after_score: u64, before_ms: u64, after_ms: u64, min_units_per_ms: u64) -> bool {
+    if before_ms == 0 || after_ms == 0 || after_score <= before_score || min_units_per_ms == 0 { return false }
+    if after_ms <= before_ms { return true }
+    (after_score - before_score) / (after_ms - before_ms) >= min_units_per_ms
+}
+
+pub fn eligible(trained: bool, matched: bool, reviewed: bool, margins: bool, teacher_ms: u64, student_ms: u64, limit_ms: u64, peak_bytes: u64, limit_bytes: u64, resources_ok: bool) -> bool {
+    trained && matched && reviewed && margins && resources_ok && student_ms > 0 && student_ms < teacher_ms && student_ms <= limit_ms && peak_bytes > 0 && peak_bytes <= limit_bytes
+}
+
+test "ordered continuation rejects holes" {
+    assert ordered_count(false, true, false) == 0
+    assert ordered_count(true, true, false) == 3
+    assert ordered_count(true, true, true) == 4
+}
+
+test "parameter reduction alone earns no admission" {
+    assert !worthwhile(40, 40, 100, 101, 1)
+    assert !worthwhile(40, 41, 100, 102, 1)
+    assert worthwhile(40, 42, 100, 102, 1)
+    assert !eligible(true, true, true, true, 100, 100, 150, 40, 50, true)
+    assert !eligible(true, true, true, true, 100, 90, 150, 51, 50, true)
+}

@@ -1,0 +1,100 @@
+namespace alley_studio
+
+@derive(Copy, Eq)
+pub enum Stage {
+    Script
+    Design
+    Storyboard
+    Animatic
+    Performance
+    Physics
+    Lighting
+    Proofs
+    FinalShots
+    Edit
+    Master
+    Export
+    Complete
+}
+
+pub fn successor(stage: Stage) -> Stage {
+    match stage {
+        .Script => .Design
+        .Design => .Storyboard
+        .Storyboard => .Animatic
+        .Animatic => .Performance
+        .Performance => .Physics
+        .Physics => .Lighting
+        .Lighting => .Proofs
+        .Proofs => .FinalShots
+        .FinalShots => .Edit
+        .Edit => .Master
+        .Master => .Export
+        .Export => .Complete
+        .Complete => .Complete
+    }
+}
+
+pub struct Review {
+    stage: Stage
+    independent: bool
+    approved: bool
+    evidence_valid: bool
+    checks_passed: bool
+    cast_complete: bool
+    pending_shots: u64
+}
+
+pub fn advance(current: Stage, review: Review) -> Stage {
+    if current != review.stage || !review.independent || !review.approved || !review.evidence_valid || !review.checks_passed || !review.cast_complete || review.pending_shots != 0 {
+        return current
+    }
+    successor(current)
+}
+
+pub fn safe(ram: u64, free: u64, disk: u64, rolling_kib: u64, total_kib: u64) -> bool {
+    ram < 90 && free > 15 && free <= 100 && disk >= 20 && disk <= 100 && rolling_kib <= 196608 && total_kib <= 524288
+}
+
+pub fn admit(ram: u64, free: u64, disk: u64, busy: bool, rolling_kib: u64, total_kib: u64) -> bool {
+    !busy && ram < 70 && safe(ram, free, disk, rolling_kib, total_kib)
+}
+
+@derive(Copy, Eq)
+pub enum Action {
+    Hold
+    Reuse
+    Schedule
+}
+
+pub fn plan(admitted: bool, checkpoint_valid: bool, reviewed_exact: bool, failed: bool) -> Action {
+    if !checkpoint_valid { return .Hold }
+    if reviewed_exact && !failed { return .Reuse }
+    if admitted { .Schedule } else { .Hold }
+}
+
+test "resource boundaries" {
+    for ram in 0..101 {
+        assert admit(ram, 16, 20, false, 0, 0) == (ram < 70)
+        assert !admit(ram, 16, 20, true, 0, 0)
+    }
+    assert !safe(90, 50, 50, 0, 0)
+    assert !safe(30, 15, 50, 0, 0)
+    assert !safe(30, 50, 19, 0, 0)
+    assert !safe(30, 50, 50, 196609, 196609)
+}
+
+test "resume requires intact history" {
+    assert plan(true, false, true, false) == Action.Hold
+    assert plan(true, true, true, false) == Action.Reuse
+    assert plan(true, true, false, true) == Action.Schedule
+}
+
+test "a director cannot approve a script" {
+    let review = Review { stage: .Script, independent: false, approved: true, evidence_valid: true, checks_passed: true, cast_complete: true, pending_shots: 0 }
+    assert advance(.Script, review) == Stage.Script
+}
+
+pub fn main() -> u8 {
+    if successor(.Script) == Stage.Design && !admit(70, 20, 20, false, 0, 0) { 0 } else { 1 }
+}

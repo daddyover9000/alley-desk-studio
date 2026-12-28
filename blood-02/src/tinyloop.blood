@@ -1,0 +1,66 @@
+namespace alley_studio
+
+@derive(Copy, std.Json)
+pub struct Gates {
+    second: bool
+    third: bool
+    fourth: bool
+}
+
+@derive(std.Json)
+pub struct Trial {
+    gates: Gates
+    trained: bool
+    matched: bool
+    reviewed: bool
+    teacher_ms: u64
+    student_ms: u64
+    limit_ms: u64
+    peak_bytes: u64
+    limit_bytes: u64
+    before_score: u64
+    after_score: u64
+    before_ms: u64
+    min_units_per_ms: u64
+    machine: Snapshot
+}
+
+fn ordered_count(g: Gates) -> u64 {
+    if (!g.second && g.third) || (!g.third && g.fourth) { return 0 }
+    if g.fourth { return 4 }
+    if g.third { return 3 }
+    if g.second { return 2 }
+    1
+}
+
+fn worthwhile(before_score: u64, after_score: u64, before_ms: u64, after_ms: u64, min_units_per_ms: u64) -> bool {
+    if before_ms == 0 || after_ms == 0 || after_score <= before_score || min_units_per_ms == 0 { return false }
+    if after_ms <= before_ms { return true }
+    (after_score - before_score) / (after_ms - before_ms) >= min_units_per_ms
+}
+
+@derive(std.Json)
+pub struct Finding {
+    executions: u64
+    review_only: bool
+}
+
+fn assess(t: Trial) -> Finding {
+    let m = t.machine
+    let n = ordered_count(t.gates)
+    let gain = worthwhile(t.before_score, t.after_score, t.before_ms, t.student_ms, t.min_units_per_ms)
+    let resources = safe(m.ram, m.free, m.disk, m.rolling_kib, m.total_kib)
+    let ok = n > 1 && gain && resources && t.trained && t.matched && t.reviewed && t.student_ms < t.teacher_ms && t.student_ms <= t.limit_ms && t.peak_bytes > 0 && t.peak_bytes <= t.limit_bytes
+    Finding { executions: n, review_only: ok }
+}
+
+test "a gap cannot be a fixed trained continuation" {
+    assert ordered_count(Gates { second: false, third: true, fourth: false }) == 0
+    assert ordered_count(Gates { second: true, third: true, fourth: false }) == 3
+}
+
+test "marginal cost must be justified" {
+    assert !worthwhile(40, 40, 100, 101, 1)
+    assert !worthwhile(40, 41, 100, 102, 1)
+    assert worthwhile(40, 42, 100, 102, 1)
+}

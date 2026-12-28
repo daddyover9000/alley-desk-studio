@@ -1,0 +1,171 @@
+namespace alley_studio
+
+@derive(Copy, Eq, std.Json)
+pub enum Stage {
+    Script
+    Design
+    Storyboard
+    Animatic
+    Performance
+    Physics
+    Lighting
+    Proofs
+    FinalShots
+    Edit
+    Master
+    Export
+    Complete
+}
+
+fn successor(stage: Stage) -> Stage {
+    match stage {
+        .Script => .Design
+        .Design => .Storyboard
+        .Storyboard => .Animatic
+        .Animatic => .Performance
+        .Performance => .Physics
+        .Physics => .Lighting
+        .Lighting => .Proofs
+        .Proofs => .FinalShots
+        .FinalShots => .Edit
+        .Edit => .Master
+        .Master => .Export
+        .Export => .Complete
+        .Complete => .Complete
+    }
+}
+
+@derive(Copy, std.Json)
+pub struct Review {
+    stage: Stage
+    independent: bool
+    approved: bool
+    evidence_valid: bool
+    checks_passed: bool
+    cast_complete: bool
+    pending_shots: u64
+}
+
+fn advance(current: Stage, review: Review) -> Stage {
+    if current != review.stage || !review.independent || !review.approved || !review.evidence_valid || !review.checks_passed || !review.cast_complete || review.pending_shots != 0 {
+        return current
+    }
+    successor(current)
+}
+
+fn safe(ram: u64, free: u64, disk: u64, rolling_kib: u64, total_kib: u64) -> bool {
+    ram < 90 && free > 15 && free <= 100 && disk >= 20 && disk <= 100 && rolling_kib <= 196608 && total_kib <= 524288
+}
+
+fn admit(ram: u64, free: u64, disk: u64, busy: bool, rolling_kib: u64, total_kib: u64) -> bool {
+    !busy && ram < 70 && safe(ram, free, disk, rolling_kib, total_kib)
+}
+
+@derive(Copy, Eq, std.Json)
+pub enum Action {
+    Hold
+    Reuse
+    Schedule
+}
+
+@derive(Copy, Eq, std.Json)
+pub enum History {
+    Invalid
+    Reviewed
+    Failed
+    Pending
+}
+
+fn plan(admitted: bool, history: History) -> Action {
+    match history {
+        .Invalid => .Hold
+        .Reviewed => .Reuse
+        .Failed => if admitted { .Schedule } else { .Hold }
+        .Pending => if admitted { .Schedule } else { .Hold }
+    }
+}
+
+test "resource boundaries" {
+    for ram in 0..101 {
+        assert admit(ram, 16, 20, false, 0, 0) == (ram < 70)
+        assert !admit(ram, 16, 20, true, 0, 0)
+    }
+    assert !safe(90, 50, 50, 0, 0)
+    assert !safe(30, 15, 50, 0, 0)
+    assert !safe(30, 50, 19, 0, 0)
+    assert !safe(30, 50, 50, 196609, 196609)
+}
+
+test "resume requires intact history" {
+    assert plan(true, .Invalid) == Action.Hold
+    assert plan(true, .Reviewed) == Action.Reuse
+    assert plan(true, .Failed) == Action.Schedule
+}
+
+test "a director cannot approve a script" {
+    let review = Review { stage: .Script, independent: false, approved: true, evidence_valid: true, checks_passed: true, cast_complete: true, pending_shots: 0 }
+    assert advance(.Script, review) == Stage.Script
+}
+
+@derive(Copy, std.Json)
+pub struct Snapshot {
+    ram: u64
+    free: u64
+    disk: u64
+    busy: bool
+    rolling_kib: u64
+    total_kib: u64
+}
+
+@derive(std.Json)
+pub struct Request {
+    current: Stage
+    review: Review
+    history: History
+    machine: Snapshot
+}
+
+@derive(std.Json)
+pub struct Decision {
+    stage: Stage
+    action: Action
+}
+
+fn decide(r: Request) -> Decision {
+    if r.history == History.Invalid { return Decision { stage: r.current, action: .Hold } }
+    let m = r.machine
+    let next = advance(r.current, r.review)
+    let render = next == Stage.Proofs || next == Stage.FinalShots
+    let admitted = admit(m.ram, m.free, m.disk, m.busy, m.rolling_kib, m.total_kib)
+    let entered = next != r.current
+    let retry = r.current == r.review.stage && r.review.independent && r.review.evidence_valid && !r.review.approved && r.history == History.Failed
+    let action = if render && (entered || retry) { plan(admitted, r.history) } else { Action.Hold }
+    Decision { stage: next, action: action }
+}
+
+@derive(std.Json)
+pub enum Command {
+    Studio(Request)
+    Experiment(Trial)
+}
+
+pub fn main() fails { std.sys.IoError, std.Malformed, std.json.Bad } {
+    provide { std.sys.Host } {
+        let input = std.sys.Stdio.read_all_bytes(65536)?.to_str()?
+        let request = std.json.decode<Command>(input)?
+        let output = match request {
+            .Studio(r) => std.json.encode(decide(r))
+            .Experiment(e) => std.json.encode(assess(e))
+        }
+        std.sys.Stdio.write_out(output)?
+    }
+}
+
+test "valid lighting review proposes proof work only with headroom" {
+    let m = Snapshot { ram: 55, free: 40, disk: 30, busy: false, rolling_kib: 0, total_kib: 0 }
+    let v = Review { stage: .Lighting, independent: true, approved: true, evidence_valid: true, checks_passed: true, cast_complete: true, pending_shots: 0 }
+    let result = decide(Request { current: .Lighting, review: v, history: .Pending, machine: m })
+    assert result.stage == Stage.Proofs
+    assert result.action == Action.Schedule
+    assert decide(Request { current: .Lighting, review: v, history: .Invalid, machine: m }).stage == Stage.Lighting
+}
